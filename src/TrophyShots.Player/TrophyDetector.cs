@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -13,12 +16,15 @@ namespace TrophyShots.Player;
 public sealed class TrophyDetector
 {
     private const string CropFilter = "crop=iw*0.52:ih*0.20:iw*0.48:0,scale=iw*0.5:-2";
+    private const string VisualFilter = "crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear,scale=640:96:flags=bilinear";
+    private const double VisualThreshold = 0.75;
     private const double FineWindowSeconds = 5;
     private const double FineFps = 5;
     private const double CoarseClusterGapSeconds = 8;
     private const double SegmentGapSeconds = 1.0;
 
     private static readonly Lazy<OcrEngine[]> Engines = new(CreateEngines);
+    private static readonly Lazy<InferenceSession?> VisualSession = new(CreateVisualSession);
 
     private readonly string _ffmpegPath;
     private readonly string _ffprobePath;
@@ -29,7 +35,7 @@ public sealed class TrophyDetector
         _ffprobePath = ffprobePath;
     }
 
-    public static bool IsSupported => Engines.Value.Length > 0;
+    public static bool IsSupported => Engines.Value.Length > 0 || VisualSession.Value is not null;
 
     /// <summary>检测一条录像，返回按时间正序的奖杯片段（可能为空）。</summary>
     public async Task<IReadOnlyList<TrophySegment>> DetectAsync(
@@ -38,7 +44,7 @@ public sealed class TrophyDetector
         CancellationToken cancellationToken)
     {
         OcrEngine[] engines = Engines.Value;
-        if (engines.Length == 0)
+        if (engines.Length == 0 && VisualSession.Value is null)
         {
             return Array.Empty<TrophySegment>();
         }
@@ -46,86 +52,237 @@ public sealed class TrophyDetector
         string tempDirectory = Directory.CreateTempSubdirectory("trophyshots-trophy-").FullName;
         try
         {
-            // 用户习惯：跳完奖杯立刻保存，奖杯基本都在最后 30 秒里。
-            // 先只扫这一段，命中就不再解全片——单条从 8~10 秒降到 2~4 秒。
-            progress?.Invoke("扫描片尾 30 秒");
-            IReadOnlyList<TrophySegment> tail = await ScanTailAsync(videoPath, tempDirectory, engines, cancellationToken, 30)
+            if (engines.Length > 0)
+            {
+                IReadOnlyList<TrophySegment> ocr = await DetectByOcrAsync(
+                    videoPath, tempDirectory, engines, progress, cancellationToken).ConfigureAwait(false);
+                if (ocr.Count > 0)
+                {
+                    return ocr;
+                }
+            }
+
+            return await DetectByVisualAsync(videoPath, tempDirectory, progress, cancellationToken)
                 .ConfigureAwait(false);
-            if (tail.Count > 0)
-            {
-                return KeepLastTrophy(tail);
-            }
-
-            progress?.Invoke("片尾没有，扫描全片关键帧");
-            string coarseDirectory = Path.Combine(tempDirectory, "coarse");
-            Directory.CreateDirectory(coarseDirectory);
-            List<double> coarseTimes = await ExtractFramesAsync(
-                videoPath, coarseDirectory, from: null, duration: null, fps: null,
-                cancellationToken, hardwareDecode: true).ConfigureAwait(false);
-
-            string[] coarseFrames = Directory.GetFiles(coarseDirectory, "*.png");
-            Array.Sort(coarseFrames, StringComparer.Ordinal);
-
-            var coarseHits = new List<(double Time, string Text)>();
-            for (int i = 0; i < coarseFrames.Length; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                (bool hit, string text) = await RecognizeAsync(coarseFrames[i], engines, cancellationToken).ConfigureAwait(false);
-                if (hit)
-                {
-                    coarseHits.Add((i < coarseTimes.Count ? coarseTimes[i] : -1, text));
-                }
-            }
-
-            foreach (var hit in coarseHits)
-            {
-                progress?.Invoke($"粗扫命中 {hit.Time:0.00}s");
-            }
-
-            if (coarseHits.Count == 0)
-            {
-                progress?.Invoke("关键帧没命中，逐帧补扫片尾");
-                IReadOnlyList<TrophySegment> rescue = await ScanTailAsync(
-                    videoPath, tempDirectory, engines, cancellationToken, 60, dense: true).ConfigureAwait(false);
-                return KeepLastTrophy(rescue);
-            }
-
-            progress?.Invoke($"正在定位 {coarseHits.Count} 处候选");
-            var segments = new List<TrophySegment>();
-            foreach (List<double> cluster in Cluster(coarseHits.Select(h => h.Time)))
-            {
-                double from = Math.Max(0, cluster[0] - FineWindowSeconds);
-                double to = cluster[^1] + FineWindowSeconds;
-                string fineDirectory = Path.Combine(tempDirectory, "fine-" + Guid.NewGuid().ToString("N")[..6]);
-                Directory.CreateDirectory(fineDirectory);
-                List<double> fineTimes = await ExtractFramesAsync(
-                    videoPath, fineDirectory, from, to - from, FineFps, cancellationToken).ConfigureAwait(false);
-
-                string[] fineFrames = Directory.GetFiles(fineDirectory, "*.png");
-                Array.Sort(fineFrames, StringComparer.Ordinal);
-
-                var hits = new List<(double Time, string Text)>();
-                for (int i = 0; i < fineFrames.Length; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    (bool hit, string text) = await RecognizeAsync(fineFrames[i], engines, cancellationToken).ConfigureAwait(false);
-                    if (hit)
-                    {
-                        double at = i < fineTimes.Count ? fineTimes[i] : from + i / FineFps;
-                        hits.Add((at, text));
-                    }
-                }
-
-                progress?.Invoke($"精定位 {from:0.00}s 起 {fineFrames.Length} 帧，命中 {hits.Count} 帧");
-                segments.AddRange(SplitByText(hits));
-            }
-
-            return KeepLastTrophy(segments);
         }
         finally
         {
             TryDeleteDirectory(tempDirectory);
         }
+    }
+
+    private async Task<IReadOnlyList<TrophySegment>> DetectByOcrAsync(
+        string videoPath,
+        string tempDirectory,
+        OcrEngine[] engines,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        // 用户习惯：跳完奖杯立刻保存，奖杯基本都在最后 30 秒里。
+        // 先只扫这一段，命中就不再解全片——单条从 8~10 秒降到 2~4 秒。
+        progress?.Invoke("扫描片尾 30 秒");
+        IReadOnlyList<TrophySegment> tail = await ScanTailAsync(videoPath, tempDirectory, engines, cancellationToken, 30)
+            .ConfigureAwait(false);
+        if (tail.Count > 0)
+        {
+            return KeepLastTrophy(tail);
+        }
+
+        progress?.Invoke("片尾没有，扫描全片关键帧");
+        string coarseDirectory = Path.Combine(tempDirectory, "coarse");
+        Directory.CreateDirectory(coarseDirectory);
+        List<double> coarseTimes = await ExtractFramesAsync(
+            videoPath, coarseDirectory, from: null, duration: null, fps: null,
+            cancellationToken, hardwareDecode: true).ConfigureAwait(false);
+
+        string[] coarseFrames = Directory.GetFiles(coarseDirectory, "*.png");
+        Array.Sort(coarseFrames, StringComparer.Ordinal);
+
+        var coarseHits = new List<(double Time, string Text)>();
+        for (int i = 0; i < coarseFrames.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (bool hit, string text) = await RecognizeAsync(coarseFrames[i], engines, cancellationToken).ConfigureAwait(false);
+            if (hit)
+            {
+                coarseHits.Add((i < coarseTimes.Count ? coarseTimes[i] : -1, text));
+            }
+        }
+
+        foreach (var hit in coarseHits)
+        {
+            progress?.Invoke($"粗扫命中 {hit.Time:0.00}s");
+        }
+
+        if (coarseHits.Count == 0)
+        {
+            progress?.Invoke("关键帧没命中，逐帧补扫片尾");
+            IReadOnlyList<TrophySegment> rescue = await ScanTailAsync(
+                videoPath, tempDirectory, engines, cancellationToken, 60, dense: true).ConfigureAwait(false);
+            return KeepLastTrophy(rescue);
+        }
+
+        progress?.Invoke($"正在定位 {coarseHits.Count} 处候选");
+        var segments = new List<TrophySegment>();
+        foreach (List<double> cluster in Cluster(coarseHits.Select(h => h.Time)))
+        {
+            double from = Math.Max(0, cluster[0] - FineWindowSeconds);
+            double to = cluster[^1] + FineWindowSeconds;
+            string fineDirectory = Path.Combine(tempDirectory, "fine-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(fineDirectory);
+            List<double> fineTimes = await ExtractFramesAsync(
+                videoPath, fineDirectory, from, to - from, FineFps, cancellationToken).ConfigureAwait(false);
+
+            string[] fineFrames = Directory.GetFiles(fineDirectory, "*.png");
+            Array.Sort(fineFrames, StringComparer.Ordinal);
+
+            var hits = new List<(double Time, string Text)>();
+            for (int i = 0; i < fineFrames.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                (bool hit, string text) = await RecognizeAsync(fineFrames[i], engines, cancellationToken).ConfigureAwait(false);
+                if (hit)
+                {
+                    double at = i < fineTimes.Count ? fineTimes[i] : from + i / FineFps;
+                    hits.Add((at, text));
+                }
+            }
+
+            progress?.Invoke($"精定位 {from:0.00}s 起 {fineFrames.Length} 帧，命中 {hits.Count} 帧");
+            segments.AddRange(SplitByText(hits));
+        }
+
+        return KeepLastTrophy(segments);
+    }
+
+    /// <summary>只用视觉小模型检一次（不跑 OCR）。</summary>
+    public async Task<IReadOnlyList<TrophySegment>> DetectVisualAsync(
+        string videoPath,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (VisualSession.Value is null)
+        {
+            return Array.Empty<TrophySegment>();
+        }
+
+        string tempDirectory = Directory.CreateTempSubdirectory("trophyshots-visual-").FullName;
+        try
+        {
+            return await DetectByVisualAsync(videoPath, tempDirectory, progress, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    /// <summary>
+    /// 视觉兜底：OCR 没命中时，对顶部横条跑小模型。
+    /// 关键帧先粗扫，没命中再逐帧扫片尾 60 秒，然后到候选附近 5fps 精定位。
+    /// </summary>
+    private async Task<IReadOnlyList<TrophySegment>> DetectByVisualAsync(
+        string videoPath,
+        string tempDirectory,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        InferenceSession? session = VisualSession.Value;
+        if (session is null)
+        {
+            return Array.Empty<TrophySegment>();
+        }
+
+        progress?.Invoke("文案没命中，视觉补扫关键帧");
+        List<double> coarse = await ScanVisualFramesAsync(
+            videoPath, Path.Combine(tempDirectory, "visual-coarse"), session,
+            null, null, null, null, true, cancellationToken).ConfigureAwait(false);
+        if (coarse.Count == 0)
+        {
+            progress?.Invoke("视觉关键帧没命中，逐帧补扫片尾");
+            coarse = await ScanVisualFramesAsync(
+                videoPath, Path.Combine(tempDirectory, "visual-tail"), session,
+                null, null, 2, 60, false, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (coarse.Count == 0)
+        {
+            return Array.Empty<TrophySegment>();
+        }
+
+        List<double> last = Cluster(coarse).Last();
+        double from = Math.Max(0, last[0] - FineWindowSeconds);
+        double to = last[^1] + FineWindowSeconds;
+        progress?.Invoke($"视觉候选 {last[0]:0.00}s，精定位 {from:0.00}s 起");
+        List<double> fine = await ScanVisualFramesAsync(
+            videoPath, Path.Combine(tempDirectory, "visual-fine"), session,
+            from, to - from, FineFps, null, false, cancellationToken).ConfigureAwait(false);
+
+        List<double> hits = fine.Count > 0 ? fine : coarse;
+        progress?.Invoke($"视觉精定位命中 {hits.Count} 帧");
+        return KeepLastTrophy(BuildVisualSegments(hits));
+    }
+
+    private async Task<List<double>> ScanVisualFramesAsync(
+        string videoPath,
+        string directory,
+        InferenceSession session,
+        double? from,
+        double? duration,
+        double? fps,
+        double? tailSeconds,
+        bool hardwareDecode,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(directory);
+        List<double> times = await ExtractFramesAsync(
+            videoPath, directory, from, duration, fps, cancellationToken,
+            tailSeconds: tailSeconds, hardwareDecode: hardwareDecode, filter: VisualFilter).ConfigureAwait(false);
+
+        string[] frames = Directory.GetFiles(directory, "*.png");
+        Array.Sort(frames, StringComparer.Ordinal);
+        var hits = new List<double>();
+        for (int i = 0; i < frames.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            float score = await ScoreVisualAsync(frames[i], session, cancellationToken).ConfigureAwait(false);
+            if (score >= VisualThreshold)
+            {
+                hits.Add(i < times.Count ? times[i] : -1);
+            }
+        }
+
+        return hits;
+    }
+
+    /// <summary>把连续命中的帧时间拼成片段（按 SegmentGapSeconds 分群）。</summary>
+    internal static List<TrophySegment> BuildVisualSegments(IEnumerable<double> hitTimes)
+    {
+        var segments = new List<TrophySegment>();
+        List<double> times = hitTimes.Where(t => t >= 0).Order().ToList();
+        if (times.Count == 0)
+        {
+            return segments;
+        }
+
+        double start = times[0];
+        double end = times[0];
+        for (int i = 1; i < times.Count; i++)
+        {
+            if (times[i] - end <= SegmentGapSeconds)
+            {
+                end = times[i];
+            }
+            else
+            {
+                segments.Add(new TrophySegment(start, end, "视觉"));
+                start = end = times[i];
+            }
+        }
+
+        segments.Add(new TrophySegment(start, end, "视觉"));
+        return segments;
     }
 
     /// <summary>
@@ -350,7 +507,7 @@ public sealed class TrophyDetector
     private static string Title(string text)
     {
         string flat = Normalize(text);
-        int cut = flat.IndexOf("得奖杯", StringComparison.Ordinal);
+        int cut = FindTrophyMarker(flat);
         if (cut < 0)
         {
             cut = flat.IndexOf("トロフィー", StringComparison.Ordinal);
@@ -362,7 +519,7 @@ public sealed class TrophyDetector
         }
 
         string title = new string(flat.Where(c => !char.IsAsciiDigit(c) && !char.IsAsciiLetter(c)).ToArray());
-        return title.TrimEnd('赢', '贏', '羸', '嬴', '得', '奖', '杯', '獎', '盃');
+        return title.TrimEnd('赢', '贏', '羸', '嬴', '得', '奖', '杯', '獎', '盃', '獲');
     }
 
     private static bool SameTrophy(string previous, string current)
@@ -442,7 +599,8 @@ public sealed class TrophyDetector
         double? fps,
         CancellationToken cancellationToken,
         double? tailSeconds = null,
-        bool hardwareDecode = false)
+        bool hardwareDecode = false,
+        string? filter = null)
     {
         var startInfo = new ProcessStartInfo(_ffmpegPath)
         {
@@ -489,9 +647,10 @@ public sealed class TrophyDetector
             startInfo.ArgumentList.Add(duration.Value.ToString("0.###", CultureInfo.InvariantCulture));
         }
 
+        string baseFilter = filter ?? CropFilter;
         string filters = fps is null
-            ? $"{CropFilter},showinfo"
-            : $"{CropFilter},fps={fps.Value.ToString(CultureInfo.InvariantCulture)},showinfo";
+            ? $"{baseFilter},showinfo"
+            : $"{baseFilter},fps={fps.Value.ToString(CultureInfo.InvariantCulture)},showinfo";
         foreach (string argument in new[]
         {
             "-v", "info", "-i", videoPath,
@@ -565,14 +724,105 @@ public sealed class TrophyDetector
         return (false, fallback);
     }
 
-    /// <summary>PS 横幅的固定文案。OCR 常把「赢」认成 贏/羸/嬴，所以只匹配「得奖杯」这一段。</summary>
+    /// <summary>
+    /// PS 横幅的固定文案。OCR 会把「奖」认成 奬/奨/浆、「杯」认成 盂/否/歪，
+    /// 还会漏掉中间一个字，所以不按完整子串匹配，而是找「得 + 奖类 + 杯类」这个骨架。
+    /// </summary>
     internal static bool IsTrophyText(string text)
     {
-        string flat = text.Replace(" ", "", StringComparison.Ordinal);
-        return flat.Contains("得奖杯", StringComparison.Ordinal)
-               || flat.Contains("得獎盃", StringComparison.Ordinal)
-               || flat.Contains("トロフィー", StringComparison.Ordinal)
-               || text.Contains("Trophy", StringComparison.OrdinalIgnoreCase);
+        string flat = Normalize(text);
+        return flat.Contains("トロフィー", StringComparison.Ordinal)
+               || text.Contains("Trophy", StringComparison.OrdinalIgnoreCase)
+               || FindTrophyMarker(flat) >= 0;
+    }
+
+    private const string PrizeChars = "奖獎奬奨浆漿";
+    private const string CupChars = "杯盃盂否歪";
+    private const string WinChars = "獲赢贏獵猎";
+
+    /// <summary>返回「得」在归一化文本里的下标；找不到返回 -1。</summary>
+    private static int FindTrophyMarker(string flat)
+    {
+        for (int i = 0; i + 1 < flat.Length; i++)
+        {
+            if (flat[i] != '得')
+            {
+                continue;
+            }
+
+            bool hasPrize = i + 1 < flat.Length && PrizeChars.Contains(flat[i + 1]);
+            int cup = hasPrize ? i + 2 : i + 1;
+            if (cup >= flat.Length || !CupChars.Contains(flat[cup]))
+            {
+                continue;
+            }
+
+            // 缺掉「奖」字的裸「得杯」只认前面挂着 獲/贏 的（OCR 常见的漏字），
+            // 避免把孤立的两字组合当成奖品文案。
+            if (hasPrize || (i > 0 && WinChars.Contains(flat[i - 1])))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static async Task<float> ScoreVisualAsync(
+        string imagePath,
+        InferenceSession session,
+        CancellationToken cancellationToken)
+    {
+        using FileStream stream = File.OpenRead(imagePath);
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream.AsRandomAccessStream())
+            .AsTask(cancellationToken).ConfigureAwait(false);
+        using SoftwareBitmap bitmap = await decoder
+            .GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)
+            .AsTask(cancellationToken).ConfigureAwait(false);
+
+        int width = bitmap.PixelWidth;
+        int height = bitmap.PixelHeight;
+        byte[] pixels = new byte[width * height * 4];
+        bitmap.CopyToBuffer(pixels.AsBuffer());
+
+        var tensor = new DenseTensor<float>(new[] { 1, 3, height, width });
+        float[] mean = [0.485f, 0.456f, 0.406f];
+        float[] std = [0.229f, 0.224f, 0.225f];
+        for (int i = 0; i < width * height; i++)
+        {
+            int offset = i * 4;
+            int y = i / width;
+            int x = i % width;
+            tensor[0, 0, y, x] = (pixels[offset + 2] / 255f - mean[0]) / std[0];
+            tensor[0, 1, y, x] = (pixels[offset + 1] / 255f - mean[1]) / std[1];
+            tensor[0, 2, y, x] = (pixels[offset] / 255f - mean[2]) / std[2];
+        }
+
+        using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = session.Run(
+            [NamedOnnxValue.CreateFromTensor("input", tensor)]);
+        float logit = results[0].AsEnumerable<float>().First();
+        return 1f / (1f + MathF.Exp(-logit));
+    }
+
+    private static InferenceSession? CreateVisualSession()
+    {
+        try
+        {
+            using Stream? stream = typeof(TrophyDetector).Assembly
+                .GetManifestResourceStream("TrophyShots.Player.trophy_visual.onnx");
+            if (stream is null)
+            {
+                return null;
+            }
+
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            return new InferenceSession(buffer.ToArray());
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private static OcrEngine[] CreateEngines()

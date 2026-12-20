@@ -18,11 +18,20 @@
 
 ## 奖杯片段识别
 
-- 判据是**平台固定文案**（`得奖杯`/`トロフィー`/`Trophy`），不按游戏做模板；角落裁剪右上角 `x≥48%W, y≤20%H`。`赢` 会被 OCR 认成 贏/羸/嬴，所以中文只匹配后三字。用 Windows 自带 `Windows.Media.Ocr`，引擎按 `zh-Hans-CN → ja → en-US` 顺序试、命中即停；已覆盖中文（影之刃0、恶魔城、共鸣）、日文（FF14），以及带玩家 ID 与带成就名的两种横幅布局。
+- 判据是**平台固定文案**（`得奖杯`/`トロフィー`/`Trophy`），不按游戏做模板；角落裁剪右上角 `x≥48%W, y≤20%H`。中文不能匹配整词：OCR 会把「奖」认成异体 奬/奨/浆，「杯」认成 盂/否/歪，还会漏掉中间一个字，所以找「得 + 奖类（可缺）+ 杯类」骨架，缺奖字的 `得杯` 只在紧跟在 `獲/赢/贏/獵/猎` 后面才算；`赢` 本身也会认成 贏/羸/嬴，所以判据不含它。日文/英文按 `トロフィー` / `Trophy` 子串。用 Windows 自带 `Windows.Media.Ocr`，引擎按 `zh-Hans-CN → ja → en-US` 顺序试、命中即停；已覆盖中文（影之刃0、恶魔城、共鸣、秋之回忆）、日文（FF14），以及带玩家 ID 与带成就名的两种横幅布局。
 - 先扫片尾 30 秒关键帧（0.5s）+ 最后 10 秒 2fps 逐帧（1.3s，堵住结尾落在最后一个 GOP 里的漏洞），命中即收；没命中才全片关键帧粗扫（开 `-hwaccel auto`）→ 命中点 ±5s 按 5fps 精定位；两级都没命中才退到片尾 60 秒 2fps 兜底。GPU 只用在关键帧粗扫（93 帧 7.8s → 3.5s），逐帧抽样开硬解反而更慢（每帧要回读显存）；mpv 播放侧固定 `--hwdec=auto-safe`，实测 `d3d11va`、丢帧 0。取帧时间用 ffmpeg `showinfo` 的 `pts_time`（`-v info` + 带 seek 时加 `-copyts`），**不要**用关键帧序号对齐 ffprobe 时间表，会错位。
 - 切段：按文案分组 → <1.5 秒的组并邻居 → `MergeDuplicates`（时间重叠，或标题字符集 Jaccard ≥0.55 且间隔 ≤5 秒）→ **`KeepLastTrophy` 只保留最后一枚**（用户 2026-11-10 定：多条也只跳最后那个），并把与它间隔 ≤1.5 秒的段并进来兜住半段。
 - 缓存 `%LOCALAPPDATA%\TrophyShots\trophies.json`，键 = 路径 + 大小 + 修改时间，带 `DetectorVersion`（改算法就升号，旧的「未检出」自动失效）。**不写录像目录。**
 - 性能：5 分钟 141 Mbps 素材 ≈3 秒/条；`恶魔城` 27 条 48 秒、`影之刃0` 36 条 1 分 49 秒，均 100% 识别。
+
+### 视觉兜底（顶部横条小模型）
+
+- 目的：OCR 全空时补一层不依赖文案/语言的判断，覆盖 PS3/PSV/老 PS4（左上黑条、白框小条等样式）与后续平台。**OCR 有结果就不跑视觉**。
+- 输入：每帧顶部 25% 横条 `crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear,scale=640:96:flags=bilinear`，RGB 按 ImageNet mean/std 归一化；MobileNetV3-small（1.52M 参数）二分类，sigmoid ≥ 0.75 记命中。模型 `src/TrophyShots.Player/Models/trophy_visual.onnx`（6.1MB，内嵌资源 `TrophyShots.Player.trophy_visual.onnx`），`Microsoft.ML.OnnxRuntime` 1.22.0，CPU 单张 1.4 ms。
+- 流程：`DetectVisualAsync`（公开的纯视觉入口）→ 全片关键帧粗扫 → 没命中再片尾 60 秒 2fps → 最后一个候选 ±5 秒 5fps 精定位 → `BuildVisualSegments`（相邻命中 ≤1 秒合成段）→ `KeepLastTrophy`。`IsSupported` 现在是 OCR 语言包或视觉模型任一可用。
+- 数据：正 = 截图顶条；负 = 同图底条、随机视频帧、近黑合成；截图/录像只读（`\\Siren\奖杯` 与 `\\Siren\video\*`），各目录下的 `Source` 不用于训练。`MONSTER OF THE DEEP` 是 960×720 的 PSVR 居中图标、顶部无横幅，从数据剔除。
+- 验证：留出 10 个游戏 822 项截图 100%，930 帧视频负样本 0 误报，4 条视频逐帧全对（与 OCR 段落差 ≤0.2s）。新平台/新样式没样本时模型学不到（故意留出的 PS3/PSV 召回仅 15%，补进训练后 PS3 47/48、PSV 33/37）——换样式要补样片重训。
+- 缓存：加视觉兜底时 `DetectorVersion` 16 → 17。
 
 ## 目录选择
 

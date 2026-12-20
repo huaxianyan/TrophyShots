@@ -2,4 +2,10 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TrophyShots.Player.Tests" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
+    <EmbeddedResource Include="Models\trophy_visual.onnx" LogicalName="TrophyShots.Player.trophy_visual.onnx" />
+  </ItemGroup>
 </Project>
