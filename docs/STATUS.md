@@ -43,7 +43,7 @@ M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末�
 ### 实现
 
 - `src/TrophyShots.Player/TrophyDetector.cs`：两遍法检测。关键帧粗扫全片 → 命中点 ±8 秒按 10fps 精定位 → 按文案切段。文案判据 `得奖杯` / `トロフィー` / `Trophy`，多语言引擎按 `zh-Hans-CN → ja → en-US` 顺序试、命中即停。
-- `TrophyStore.cs`：缓存 `%LOCALAPPDATA%\TrophyShots	rophies.json`，键 = 路径 + 文件大小 + 修改时间，含 `DetectorVersion`（算法改动自动失效重算）。不写录像目录。
+- `TrophyStore.cs`：缓存 `%LOCALAPPDATA%\TrophyShots\trophies.json`，键 = 路径 + 文件大小 + 修改时间，含 `DetectorVersion`（算法改动自动失效重算）。不写录像目录。
 - App：`MainWindowViewModel.StartTrophyPreprocessing` 在扫描目录/单条打开后后台跑，逐条刷新列表状态 `未检测 / 检测中… / 奖杯 ×N / 未检出 / 检测失败`；播放区右下角显示进度条与当前文件；`T` 键或「跳奖杯 (T)」按钮在多个片段起点间循环（落点 = 横幅出现前 1 秒）。
 - 目标框架：`Player`/`App`/`Player.Tests` 提到 `net10.0-windows10.0.19041.0`（`Windows.Media.Ocr` 需要；项目本来就只跑 Windows）。
 - `--selftest trophies`：跑完整预处理，打印每条片的片段与文案，验证跳转落点。
@@ -132,7 +132,7 @@ M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末�
 ## 2026-11-10 反馈修复：侧栏与状态栏重叠、列表缩略图、播放黑屏排查
 
 - **重叠**：侧栏 Border 原来跨了两行（`RowSpan=2`），把底部状态栏盖在自己身上，侧栏最后一行「已处理 x / n」正好落在状态栏底下。改成侧栏只占第一行、状态栏独占第二行。
-- **缩略图**：新增 `ThumbnailService`，用 ffmpeg 在片头 10% 处截一帧、缩到 176 宽，缓存到 `%LOCALAPPDATA%\TrophyShots	humbnails`（缓存键含文件大小与修改时间，换片自动重生成），并发 3 后台生成；列表项左侧 84×48 预览，没生成时显示「预览」占位。`--selftest basic` 增加 `thumbnail-generated` 检查。
+- **缩略图**：新增 `ThumbnailService`，用 ffmpeg 在片头 10% 处截一帧、缩到 176 宽，缓存到 `%LOCALAPPDATA%\TrophyShots\thumbnails`（缓存键含文件大小与修改时间，换片自动重生成），并发 3 后台生成；列表项左侧 84×48 预览，没生成时显示「预览」占位。`--selftest basic` 增加 `thumbnail-generated` 检查。
 - **黑屏**：用反馈里的目录（`F:\Video\影之刃0`，20 条 H.264 High 1440p60、约 141 Mbps）在三个层面都没复现：只读探针暂停帧 85.2% 非黑、播放中抓屏 6 个采样都是 84.8%、播放中改窗口尺寸 77.6%；再用屏幕 BitBlt 抓取确认画面是活的（亮度 108–188 在变）。
 - 没复现但确实存在的合理隐患：Avalonia 的 `NativeControlHost` 在可见性/布局变化时会重建宿主窗口，而 mpv 还在往已销毁的旧窗口画——表现正是「有声音没画面」。现在宿主窗口重建会自动把播放器重挂到新句柄，日志里记 `宿主窗口 0x…（上一个 0x…，重接=）`。
 - 本轮补了两处可观测手段：mpv 自己的 warn/error 日志转发进我们的日志（`mpv: …`），以及 `--selftest playback`（播放 3 秒 + 播放中改尺寸，记录非黑比例、`frame-drop-count`、`decoder-frame-drop-count`、`vf-fps`、`hwdec-current`）。
