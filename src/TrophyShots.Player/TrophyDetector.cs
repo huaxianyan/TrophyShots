@@ -16,7 +16,7 @@ namespace TrophyShots.Player;
 public sealed class TrophyDetector
 {
     private const string CropFilter = "crop=iw*0.52:ih*0.20:iw*0.48:0,scale=iw*0.5:-2";
-    private const string VisualFilter = "crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear,scale=640:96:flags=bilinear";
+    private const string VisualFilter = "crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear";
     private const double VisualThreshold = 0.75;
     private const double FineWindowSeconds = 5;
     private const double FineFps = 5;
