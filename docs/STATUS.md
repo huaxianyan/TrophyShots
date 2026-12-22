@@ -4,9 +4,16 @@
 
 M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末尾汇总都落地，播放器挂掉会自动重启并回到原位置。界面仍是 Avalonia 12.1.1 + CommunityToolkit.Mvvm，mpv 走 `NativeControlHost` 嵌入。截图摆放固定为 `<录像目录>\screenshots\<去掉扩展名>.png`（2026-12-22 用户定，不读 mpv 配置）。
 
-自检：`basic` 16/16、`tools` 9/9、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 66（Core 40 + Player 26）。
+自检：`basic` 16/16、`tools` 9/9、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 72（Core 40 + Player 32）。
 
 M3 打包完成：`dist\TrophyShots.exe` 单文件自包含，同目录带真实 `mpv\`、`ffprobe\`、`ffmpeg\`。截图工具已落地（命名规则与 5 个预设槽、分辨率导出）。余下干净机器验证与 M2 真机手工验收（快捷键手感、45 分钟连续处理的内存曲线）。
+
+## 2026-12-22 修奖杯连跳只跳第一枚前的问题（DetectorVersion 19）
+
+- 现象：`E:\Video\MO6 PSV` 的五分钟片在最后连续弹出多枚奖杯，T 跳接到第一枚前（比最后一枚早 4–20 秒）。根因：`Title` 把拉丁字符拉掉，纯英文奖杯名变空；`SameTrophy` 任一边空或字符集 Jaccard ≥0.55 就当同一枚（共享前缀 NextRelation 抬太虚高）；<1.5 秒的短组无条件并邻居且不看距离；`KeepLastTrophy` 又把距最后段 ≤1.5s 的前段回并进来。
+- 修：`Title` 保留拉丁字符；`SameTrophy` 改归一化编辑距离 ≥0.72（两边都空才算同）；短组只在距邻组 ≤0.6s 时并入；`MergeDuplicates` 同文案间隔阈值 5s → 1s；`KeepLastTrophy` 只保留最后一段。`DetectorVersion` 18 → 19，旧缓存全部失效重算。
+- 实测（`E:\Video\MO6 PSV\Replay 2026-12-22 01-05-*.mkv`，新落点）：00 298.50 → 跳 297.50（原 271.27）、04 293.00 → 292.00（原 289.00）、17 295.50 → 294.50（原 294.50）、20 297.00 → 296.00（原 293.00）、23 297.50 → 296.50（原 290.50）、26 297.50 → 296.50（原 287.82）、30 294.50 → 293.50（原 285.93）。
+- 测试：Player 32（新增 `TrophySegmentationTests` 6 条），Core 40；这 7 条真实片用临时探针跑 `TrophyDetector.DetectAsync` 逐条核对。
 
 ## 2026-12-22 截图工具：命名规则、预设槽与分辨率导出
 

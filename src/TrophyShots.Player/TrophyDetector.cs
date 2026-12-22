@@ -291,26 +291,12 @@ public sealed class TrophyDetector
     /// </summary>
     /// <summary>
     /// 收口：同一枚奖杯被切开的段先合并，然后只保留最后一枚。
-    /// 与最后一段间隔 ≤1.5 秒的段一起并进来——那通常就是同一个横幅被切成的两半，
-    /// 多留一点起点比少留安全（跳早了可以往后走，跳晚了就错过画面）。
+    /// 连跳时前面的段各自独立，不能按“离最后一段 ≤1.5 秒”并进来，否则起点会被拖到第一枚之前。
     /// </summary>
     internal static List<TrophySegment> KeepLastTrophy(IEnumerable<TrophySegment> segments)
     {
         List<TrophySegment> merged = MergeDuplicates(segments);
-        if (merged.Count <= 1)
-        {
-            return merged;
-        }
-
-        TrophySegment last = merged[^1];
-        int from = merged.Count - 1;
-        while (from > 0 && last.StartSeconds - merged[from - 1].EndSeconds <= 1.5)
-        {
-            from--;
-            last = last with { StartSeconds = merged[from].StartSeconds };
-        }
-
-        return new List<TrophySegment> { last };
+        return merged.Count == 0 ? merged : new List<TrophySegment> { merged[^1] };
     }
 
     internal static List<TrophySegment> MergeDuplicates(IEnumerable<TrophySegment> segments)
@@ -327,7 +313,7 @@ public sealed class TrophyDetector
                 bool overlapping = gap < 0;
                 bool sameContent = SameTrophy(previous.Text, segment.Text);
 
-                if (overlapping || (sameContent && gap <= 5.0))
+                if (overlapping || (sameContent && gap <= SegmentGapSeconds))
                 {
                     merged[^1] = previous with
                     {
@@ -405,7 +391,8 @@ public sealed class TrophyDetector
                 }
             }
 
-            return SplitByText(tailHits.Concat(denseHits).OrderBy(h => h.Time).ToList());
+            var allHits = tailHits.Concat(denseHits).OrderBy(h => h.Time).ToList();
+            return SplitByText(allHits);
         }
 
         string[] frames = Directory.GetFiles(directory, "*.png");
@@ -437,7 +424,7 @@ public sealed class TrophyDetector
     /// 2) 持续时间太短的组并到邻居——横幅滑入的那几百毫秒 OCR 只能读到半截文字，
     ///    这些碎片不是新奖杯，真正的另一枚奖杯会稳定显示好几秒。
     /// </summary>
-    private static List<TrophySegment> SplitByText(List<(double Time, string Text)> hits)
+    internal static List<TrophySegment> SplitByText(List<(double Time, string Text)> hits)
     {
         var segments = new List<TrophySegment>();
         if (hits.Count == 0)
@@ -462,6 +449,7 @@ public sealed class TrophyDetector
         }
 
         const double MinSeconds = 1.5;
+        const double ShortFragmentGapSeconds = 0.6;
         bool mergedAny = true;
         while (mergedAny && groups.Count > 1)
         {
@@ -474,6 +462,15 @@ public sealed class TrophyDetector
                 }
 
                 int target = i + 1 < groups.Count ? i + 1 : i - 1;
+                double gap = target > i
+                    ? groups[target].Start - groups[i].End
+                    : groups[i].Start - groups[target].End;
+                if (gap > ShortFragmentGapSeconds)
+                {
+                    // 滑入/滑出的半截文字紧贴同一枚横幅；离得远的短命中是另一枚奖杯的稀疏采样。
+                    continue;
+                }
+
                 (double Start, double End, string Title, int Frames) keep = groups[target];
                 (double Start, double End, string Title, int Frames) drop = groups[i];
                 groups[target] = (
@@ -503,7 +500,7 @@ public sealed class TrophyDetector
         return merged;
     }
 
-    /// <summary>取奖杯名：`得奖杯` 之前的部分，去掉 OCR 常掺进来的数字/拉丁字符。</summary>
+    /// <summary>取奖杯名：`得奖杯` 之前的部分。保留拉丁字符（纯英文奖杯名），标点与空格已由 Normalize 去掉。</summary>
     private static string Title(string text)
     {
         string flat = Normalize(text);
@@ -518,15 +515,15 @@ public sealed class TrophyDetector
             flat = flat[..cut];
         }
 
-        string title = new string(flat.Where(c => !char.IsAsciiDigit(c) && !char.IsAsciiLetter(c)).ToArray());
-        return title.TrimEnd('赢', '贏', '羸', '嬴', '得', '奖', '杯', '獎', '盃', '獲');
+        return flat.TrimEnd('赢', '贏', '羸', '嬴', '得', '奖', '杯', '獎', '盃', '獲');
     }
 
     private static bool SameTrophy(string previous, string current)
     {
+        // 两帧都没认出头名时无法区分，按同一枚处理；只有一边为空说明另一帧多读了字，不能算同一枚。
         if (previous.Length == 0 || current.Length == 0)
         {
-            return true;
+            return previous.Length == 0 && current.Length == 0;
         }
 
         if (previous.Equals(current, StringComparison.Ordinal))
@@ -534,31 +531,39 @@ public sealed class TrophyDetector
             return true;
         }
 
-        // 繁体/简体、异体字在 OCR 里会来回变（亞/亚、贏/赢），按字符集重合度比更稳。
-        HashSet<char> a = previous.ToHashSet();
-        HashSet<char> b = current.ToHashSet();
-        int shared = a.Count(b.Contains);
-        int union = a.Count + b.Count - shared;
-        return union > 0 && (double)shared / union >= 0.55;
+        return EditSimilarity(previous, current) >= 0.72;
     }
 
-    private static double Similarity(string a, string b)
+    /// <summary>归一化编辑相似度；共享前缀的英文头名（NextRelation）会把字符集 Jaccard 抬得过高。</summary>
+    internal static double EditSimilarity(string a, string b)
     {
         if (a.Length == 0 || b.Length == 0)
         {
             return 0;
         }
 
-        int shared = 0;
-        foreach (char c in a.Distinct())
+        int[] previous = new int[b.Length + 1];
+        int[] current = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++)
         {
-            if (b.Contains(c))
-            {
-                shared++;
-            }
+            previous[j] = j;
         }
 
-        return (double)shared / Math.Max(a.Distinct().Count(), b.Distinct().Count());
+        for (int i = 1; i <= a.Length; i++)
+        {
+            current[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                current[j] = Math.Min(
+                    Math.Min(current[j - 1] + 1, previous[j] + 1),
+                    previous[j - 1] + cost);
+            }
+
+            (previous, current) = (current, previous);
+        }
+
+        return 1.0 - (double)previous[b.Length] / Math.Max(a.Length, b.Length);
     }
 
     private static string Normalize(string text) =>
