@@ -27,6 +27,9 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly TaskCompletionSource<bool> _playerStarted =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ScreenshotNaming _naming;
+    private readonly NameRuleStore _nameRuleStore;
+    private readonly ScreenshotExporter _exporter;
+    private ScreenshotNameRules _nameRules = new();
     private IntPtr _hostHandle;
     private bool _shuttingDown;
     private ProcessingState _state = new();
@@ -42,6 +45,10 @@ public partial class MainWindowViewModel : ObservableObject
             Template = options.ScreenshotTemplate ?? ScreenshotNaming.Default.Template,
         };
         _log.Info($"截图规则：{_naming.Describe()}");
+        _nameRuleStore = new NameRuleStore(options.DataDirectory ?? (options.SelfTest is null
+            ? null
+            : Path.Combine(Path.GetTempPath(), "TrophyShots-selftest-data")));
+        _exporter = new ScreenshotExporter(options.FfmpegPath, log);
 
         _player = new MpvPlaybackService(options, log);
         _thumbnails = new ThumbnailService(options, log);
@@ -208,6 +215,8 @@ public partial class MainWindowViewModel : ObservableObject
 
         _log.Info($"扫描目录 {directory}");
         _directory = directory;
+        _nameRules = _nameRuleStore.ForDirectory(directory);
+        _log.Info($"命名规则 {_nameRules.Rules.Count} 条");
         DirectoryPath = directory;
         Videos.Clear();
         SelectedVideo = null;
@@ -448,7 +457,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>已完成 = 按当前规则算出来的那张图存在。</summary>
     private bool IsCompleted(string videoPath)
     {
-        string? target = _naming.TryResolveTarget(videoPath);
+        string? target = ScreenshotTargetFor(videoPath);
         return target is not null && File.Exists(target);
     }
 
@@ -643,8 +652,20 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>当前 mpv 进程号，自检用来模拟"播放器挂掉"。</summary>
     public int PlayerProcessId => _player.ProcessId;
 
-    /// <summary>当前的截图规则与录像规则，自检用来核对落盘位置。</summary>
-    public string? ScreenshotTargetFor(string videoPath) => _naming.TryResolveTarget(videoPath);
+    /// <summary>当前的截图落点（含命名规则），自检用来核对落盘位置。</summary>
+    public string? ScreenshotTargetFor(string videoPath)
+    {
+        string? raw = _naming.TryResolveTarget(videoPath);
+        if (raw is null)
+        {
+            return null;
+        }
+
+        string renamed = _nameRules.Apply(Path.GetFileNameWithoutExtension(videoPath));
+        return renamed.Length == 0
+            ? raw
+            : Path.Combine(Path.GetDirectoryName(raw)!, renamed + Path.GetExtension(raw));
+    }
 
     /// <summary>自检用：读任意 mpv 数值属性（丢帧数、渲染帧率一类）。</summary>
     public Task<double?> ReadPlayerNumberAsync(string property, CancellationToken cancellationToken) =>
@@ -656,6 +677,139 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>自检用：直接读 mpv 的估算帧号。</summary>
     public async Task<double?> ReadFrameAsync(CancellationToken cancellationToken) =>
         IsReady ? await _player.GetNumberAsync("estimated-frame-number", cancellationToken) : null;
+
+    // ---------------- 截图工具：命名规则与分辨率导出 ----------------
+
+    public ScreenshotNameRules CurrentNameRules => _nameRules;
+
+    public IReadOnlyList<NamePresetSlot> PresetSlots => _nameRuleStore.Presets;
+
+    public string? SampleVideoBaseName
+    {
+        get
+        {
+            VideoItemViewModel? item = SelectedVideo ?? Videos.FirstOrDefault();
+            return item is null ? null : Path.GetFileNameWithoutExtension(item.FileName);
+        }
+    }
+
+    public void SaveNameRules(ScreenshotNameRules rules)
+    {
+        _nameRules = rules;
+        if (_directory is not null)
+        {
+            _nameRuleStore.SaveForDirectory(_directory, rules);
+        }
+
+        RefreshCompletion();
+        _log.Info($"命名规则：{rules.Rules.Count} 条");
+    }
+
+    public void SavePresetSlot(int index, string name, ScreenshotNameRules rules) =>
+        _nameRuleStore.SavePreset(index, name, rules);
+
+    public string ApplyNameRulesToExistingScreenshots()
+    {
+        if (_directory is null)
+        {
+            return "先选择录像目录";
+        }
+
+        if (_nameRules.Rules.Count == 0)
+        {
+            return "没有命名规则";
+        }
+
+        string screenshotDirectory = ResolveScreenshotDirectory();
+        if (!Directory.Exists(screenshotDirectory))
+        {
+            return "还没有截图";
+        }
+
+        string[] files = Directory.GetFiles(screenshotDirectory, "*.png", SearchOption.TopDirectoryOnly);
+        Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+        int renamed = 0;
+        int conflicts = 0;
+        int failed = 0;
+        foreach (string file in files)
+        {
+            string baseName = Path.GetFileNameWithoutExtension(file);
+            string newName = _nameRules.Apply(baseName);
+            if (newName.Length == 0 || string.Equals(newName, baseName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string target = Path.Combine(screenshotDirectory, newName + ".png");
+            if (string.Equals(target, file, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (File.Exists(target))
+            {
+                conflicts++;
+                continue;
+            }
+
+            try
+            {
+                File.Move(file, target);
+                renamed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed++;
+                _log.Info($"批量改名失败 {Path.GetFileName(file)} {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        RefreshCompletion();
+        _log.Info($"批量改名：{renamed} 张，同名跳过 {conflicts}，失败 {failed}");
+        string message = $"已改名 {renamed} 张";
+        if (conflicts > 0)
+        {
+            message += $"，{conflicts} 张同名跳过";
+        }
+
+        if (failed > 0)
+        {
+            message += $"，失败 {failed} 张";
+        }
+
+        return message;
+    }
+
+    public async Task<ExportOutcome?> ExportResolutionAsync(
+        int width,
+        int height,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (_directory is null)
+        {
+            return null;
+        }
+
+        return await _exporter.ExportAsync(ResolveScreenshotDirectory(), width, height, progress, cancellationToken);
+    }
+
+    private string ResolveScreenshotDirectory()
+    {
+        VideoItemViewModel? sample = Videos.FirstOrDefault();
+        string videoPath = sample?.FullPath ?? Path.Combine(_directory ?? "", "screenshots-probe.mkv");
+        return _naming.ResolveDirectoryFor(videoPath);
+    }
+
+    private void RefreshCompletion()
+    {
+        foreach (VideoItemViewModel item in Videos)
+        {
+            item.Completed = IsCompleted(item.FullPath);
+        }
+
+        UpdateProgress();
+    }
 
     // ---------------- 截图 ----------------
 
@@ -688,7 +842,22 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            item.Completed = true;
+            string? target = ScreenshotTargetFor(item.FullPath);
+            if (target is not null && !string.Equals(target, saved, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    File.Move(saved, target, overwrite: true);
+                    saved = target;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log.Info($"命名规则改名失败 {ex.GetType().Name}: {ex.Message}");
+                    StatusMessage = $"截图已保存为 {Path.GetFileName(saved)}，按规则改名失败：{ex.Message}";
+                }
+            }
+
+            item.Completed = IsCompleted(item.FullPath);
             UpdateProgress();
             SaveState(item, PositionSeconds);
             _log.Info($"截图 {saved} bytes={new FileInfo(saved).Length} frame={FrameText}");

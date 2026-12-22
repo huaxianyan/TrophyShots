@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 using Avalonia;
 using Avalonia.Media.Imaging;
@@ -27,7 +28,7 @@ public static class SelfTestRunner
             log.Info($"selftest {name}: {(ok ? "PASS" : "FAIL")} {detail}");
         }
 
-        if (options.SelfTest is "resume-a" or "resume-b" or "vfr" or "restart" or "broken" or "playback" or "trophies")
+        if (options.SelfTest is "resume-a" or "resume-b" or "vfr" or "restart" or "broken" or "playback" or "trophies" or "tools")
         {
             await RunScenarioAsync(window, viewModel, log, results, Check, options.SelfTest);
             Summarize(log, results);
@@ -449,6 +450,102 @@ public static class SelfTestRunner
                     check("vfr-step-advances-time", after > before,
                         $"{MainWindowViewModel.FormatPosition(before)} -> {MainWindowViewModel.FormatPosition(after)}");
                     break;
+
+                case "tools":
+                {
+                    string shotDir = Path.Combine(directory, "screenshots");
+                    VideoItemViewModel first = viewModel.SelectedVideo;
+                    VideoItemViewModel second = viewModel.Videos.First(v => !ReferenceEquals(v, first));
+                    string firstBase = Path.GetFileNameWithoutExtension(first.FileName);
+                    string secondBase = Path.GetFileNameWithoutExtension(second.FileName);
+                    var rules = new ScreenshotNameRules
+                    {
+                        Rules =
+                        [
+                            new NameRule { Kind = NameRuleKind.RemoveChars, Value = " " },
+                            new NameRule { Kind = NameRuleKind.RemoveChars, Value = "-" },
+                            new NameRule { Kind = NameRuleKind.Replace, Value = "Replay", Replacement = "MO6_" },
+                        ],
+                    };
+                    string expectedFirst = Path.GetFullPath(Path.Combine(shotDir, rules.Apply(firstBase) + ".png"));
+                    string rawFirst = Path.GetFullPath(Path.Combine(shotDir, firstBase + ".png"));
+                    string expectedSecond = Path.GetFullPath(Path.Combine(shotDir, rules.Apply(secondBase) + ".png"));
+                    string secondRaw = Path.GetFullPath(Path.Combine(shotDir, secondBase + ".png"));
+                    foreach (string stale in new[] { expectedFirst, rawFirst, expectedSecond, secondRaw })
+                    {
+                        if (File.Exists(stale))
+                        {
+                            File.Delete(stale);
+                        }
+                    }
+
+                    viewModel.SaveNameRules(rules);
+                    check("tools-rule-target",
+                        string.Equals(viewModel.ScreenshotTargetFor(first.FullPath), expectedFirst, StringComparison.OrdinalIgnoreCase),
+                        $"规则目标 {Path.GetFileName(expectedFirst)}");
+
+                    await viewModel.CaptureCommand.ExecuteAsync(null);
+                    await WaitUntilAsync(() => File.Exists(expectedFirst), TimeSpan.FromSeconds(10), token);
+                    check("tools-capture-uses-rule", File.Exists(expectedFirst) && !File.Exists(rawFirst),
+                        $"落盘 {Path.GetFileName(expectedFirst)}，原始名残留={File.Exists(rawFirst)}");
+                    check("tools-capture-marks-completed", first.Completed, $"首条已完成={first.Completed}");
+
+                    File.Copy(expectedFirst, secondRaw, overwrite: true);
+                    string renameMessage = viewModel.ApplyNameRulesToExistingScreenshots();
+                    check("tools-batch-rename", File.Exists(expectedSecond) && !File.Exists(secondRaw),
+                        $"批量改名：{renameMessage}");
+
+                    viewModel.SavePresetSlot(2, "MO6", rules);
+                    viewModel.SaveNameRules(new ScreenshotNameRules());
+                    var tools = new ScreenshotToolsViewModel(viewModel)
+                    {
+                        SlotIndex = 2,
+                    };
+                    tools.LoadPresetCommand.Execute(null);
+                    check("tools-preset-load",
+                        viewModel.CurrentNameRules.Rules.Count == 3 && tools.Preview.Contains("MO6_"),
+                        $"载入后规则 {viewModel.CurrentNameRules.Rules.Count} 条，预览 {tools.Preview}");
+
+                    tools.SlotName = "MO7";
+                    tools.SavePresetCommand.Execute(null);
+                    var reloaded = new NameRuleStore(App.Options.DataDirectory ?? Path.Combine(Path.GetTempPath(), "TrophyShots-selftest-data"));
+                    check("tools-preset-save",
+                        reloaded.Presets[2].Name == "MO7" && reloaded.Presets[2].Rules.Rules.Count == 3,
+                        $"槽 3 名称 {reloaded.Presets[2].Name}，规则 {reloaded.Presets[2].Rules.Rules.Count} 条");
+
+                    var toolsWindow = new Views.ScreenshotToolsWindow
+                    {
+                        DataContext = tools,
+                        ShowActivated = false,
+                        WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.Manual,
+                        Position = new PixelPoint(-4000, -4000),
+                    };
+                    toolsWindow.Show(window);
+                    await Task.Delay(200);
+                    check("tools-window-shown",
+                        toolsWindow.IsVisible && toolsWindow.Bounds.Width > 600 && toolsWindow.Bounds.Height > 480,
+                        $"窗口 {toolsWindow.Bounds.Width:0}x{toolsWindow.Bounds.Height:0}");
+                    toolsWindow.Close();
+
+                    ExportOutcome? outcome = await viewModel.ExportResolutionAsync(960, 544, null, token);
+                    string exportedFirst = Path.Combine(shotDir, "960x544", Path.GetFileName(expectedFirst));
+                    (int width, int height) = ReadPngSize(exportedFirst);
+                    (int sourceWidth, int sourceHeight) = ReadPngSize(expectedFirst);
+                    check("tools-export-preset",
+                        outcome is { Converted: 2, Failed: 0 } && width == 960 && height == 544
+                            && sourceWidth == 640 && sourceHeight == 360,
+                        $"导出 {outcome?.Converted} 张，{width}x{height}，原图 {sourceWidth}x{sourceHeight}");
+
+                    tools.CustomWidthText = "480";
+                    tools.CustomHeightText = "270";
+                    await tools.ExportCustomCommand.ExecuteAsync(null);
+                    string customFirst = Path.Combine(shotDir, "480x270", Path.GetFileName(expectedFirst));
+                    (int customWidth, int customHeight) = ReadPngSize(customFirst);
+                    check("tools-export-custom",
+                        customWidth == 480 && customHeight == 270 && tools.ExportStatus.Contains("已导出 2 张"),
+                        $"自定义导出 {customWidth}x{customHeight}，状态 {tools.ExportStatus}");
+                    break;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -553,6 +650,21 @@ public static class SelfTestRunner
         await Task.Delay(150);
         IntPtr focus = WindowInput.CurrentFocus();
         check("focus-bounce", focus == main, $"焦点 0x{focus:X}（主窗口 0x{main:X}）");
+    }
+
+    /// <summary>读 PNG 的 IHDR 宽高（前 24 字节里第 16、20 字节起大端 int）。</summary>
+    private static (int Width, int Height) ReadPngSize(string path)
+    {
+        using FileStream stream = File.OpenRead(path);
+        byte[] header = new byte[24];
+        if (stream.Read(header, 0, header.Length) < header.Length)
+        {
+            return (0, 0);
+        }
+
+        int width = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(16));
+        int height = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(20));
+        return (width, height);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, CancellationToken token)

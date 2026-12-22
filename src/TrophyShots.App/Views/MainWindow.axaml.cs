@@ -101,6 +101,17 @@ public partial class MainWindow : Window
         });
     }
 
+    private async void OnScreenshotTools(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var dialog = new ScreenshotToolsWindow { DataContext = new ScreenshotToolsViewModel(_viewModel) };
+        await dialog.ShowDialog(this);
+    }
+
     private async Task<string?> PickDirectoryAsync()
     {
         if (_viewModel is null)

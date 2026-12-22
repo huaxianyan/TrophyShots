@@ -32,6 +32,9 @@ public sealed class AppOptions
 
     public string? ScreenshotTemplate { get; private init; }
 
+    /// <summary>命名规则与预设槽的数据目录，测试用来隔离用户配置。</summary>
+    public string? DataDirectory { get; private init; }
+
     public static AppOptions Parse(string[] args)
     {
         string mpvPath = ResolveBundled("mpv", "mpv.exe");
@@ -47,6 +50,7 @@ public sealed class AppOptions
         string picker = "auto";
         string? screenshotDirectory = null;
         string? screenshotTemplate = null;
+        string? dataDirectory = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -94,6 +98,9 @@ public sealed class AppOptions
                 case "--screenshot-template":
                     screenshotTemplate = Next();
                     break;
+                case "--data-dir":
+                    dataDirectory = Path.GetFullPath(Next());
+                    break;
             }
         }
 
@@ -112,6 +119,7 @@ public sealed class AppOptions
             Picker = picker,
             ScreenshotDirectory = screenshotDirectory,
             ScreenshotTemplate = screenshotTemplate,
+            DataDirectory = dataDirectory,
         };
     }
 

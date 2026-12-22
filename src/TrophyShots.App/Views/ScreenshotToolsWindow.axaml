@@ -1,0 +1,96 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:TrophyShots.App.ViewModels"
+        x:Class="TrophyShots.App.Views.ScreenshotToolsWindow"
+        x:DataType="vm:ScreenshotToolsViewModel"
+        Title="截图工具"
+        Icon="/Assets/app.png"
+        Width="680" Height="600"
+        MinWidth="620" MinHeight="520"
+        WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.section-title">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Opacity" Value="0.6" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Padding" Value="12" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="#40808080" />
+      <Setter Property="Background" Value="#0A808080" />
+    </Style>
+  </Window.Styles>
+
+  <ScrollViewer>
+    <StackPanel Margin="22,16,22,20" Spacing="8">
+
+      <TextBlock Classes="section-title" Text="命名规则" />
+
+      <Grid ColumnDefinitions="Auto,100,*,Auto,Auto" Margin="0,0,0,2">
+        <TextBlock Grid.Column="0" Classes="caption" Text="预设" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <ComboBox Grid.Column="1" ItemsSource="{Binding SlotOptions}"
+                  SelectedIndex="{Binding SlotIndex, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch" Margin="0,0,8,0" />
+        <TextBox Grid.Column="2" Text="{Binding SlotName, Mode=TwoWay}"
+                 PlaceholderText="预设名" Margin="0,0,8,0" />
+        <Button Grid.Column="3" Content="保存" Command="{Binding SavePresetCommand}" Margin="0,0,8,0" />
+        <Button Grid.Column="4" Content="载入" Command="{Binding LoadPresetCommand}" />
+      </Grid>
+
+      <ItemsControl ItemsSource="{Binding Rules}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:NameRuleRowViewModel">
+            <Grid ColumnDefinitions="140,*,Auto,Auto" Margin="0,2">
+              <ComboBox Grid.Column="0" ItemsSource="{Binding Kinds}"
+                        SelectedIndex="{Binding KindIndex, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch" Margin="0,0,6,0" />
+              <TextBox Grid.Column="1" Text="{Binding ValueText, Mode=TwoWay}"
+                       PlaceholderText="{Binding ValueHint}" Margin="0,0,6,0" />
+              <TextBox Grid.Column="2" Width="190" Text="{Binding ReplacementText, Mode=TwoWay}"
+                       PlaceholderText="替换为" IsVisible="{Binding IsReplacement}" Margin="0,0,6,0" />
+              <Button Grid.Column="3" Content="删除" Command="{Binding RemoveCommand}"
+                      Background="Transparent" BorderThickness="0" Padding="10,6" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Button Content="+ 添加规则" Command="{Binding AddRuleCommand}"
+              Background="Transparent" BorderThickness="0" Padding="4,6"
+              HorizontalAlignment="Left" />
+
+      <Border Classes="card" Margin="0,2,0,0">
+        <TextBlock Text="{Binding Preview}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+
+      <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+        <TextBlock Grid.Column="0" Classes="caption" Text="{Binding RenameStatus}"
+                   VerticalAlignment="Center" TextWrapping="Wrap" />
+        <Button Grid.Column="1" Content="应用到已有截图" Command="{Binding ApplyRenameCommand}"
+                IsEnabled="{Binding !IsBusy}" Margin="8,0,0,0" />
+      </Grid>
+
+      <Border Height="1" Background="#30808080" Margin="0,10,0,2" />
+
+      <TextBlock Classes="section-title" Text="导出分辨率" />
+
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="PSV 960×544" Command="{Binding ExportPsvCommand}" IsEnabled="{Binding !IsBusy}" />
+        <Button Content="PS3 1920×1080" Command="{Binding ExportPs3Command}" IsEnabled="{Binding !IsBusy}" />
+        <TextBox Width="70" Text="{Binding CustomWidthText, Mode=TwoWay}" PlaceholderText="宽" />
+        <TextBlock Text="×" VerticalAlignment="Center" />
+        <TextBox Width="70" Text="{Binding CustomHeightText, Mode=TwoWay}" PlaceholderText="高" />
+        <Button Content="自定义导出" Command="{Binding ExportCustomCommand}" IsEnabled="{Binding !IsBusy}" />
+      </StackPanel>
+
+      <TextBlock Classes="caption" Text="{Binding ExportStatus}" TextWrapping="Wrap" MinHeight="18" />
+
+    </StackPanel>
+  </ScrollViewer>
+</Window>

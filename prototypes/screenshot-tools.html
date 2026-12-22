@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TrophyShots · 截图工具原型</title>
+<style>
+  :root {
+    --bg: #eef0f3;
+    --win: #f7f8fa;
+    --card: rgba(255,255,255,.72);
+    --border: rgba(0,0,0,.08);
+    --line: rgba(0,0,0,.06);
+    --text: #1b1b1b;
+    --muted: rgba(0,0,0,.52);
+    --faint: rgba(0,0,0,.34);
+    --accent: #005fb8;
+    --accent-hover: #1975c5;
+    --input-bg: #ffffff;
+    --input-border: #cfd3d8;
+    --hover: rgba(0,0,0,.045);
+    --chip: rgba(0,0,0,.06);
+    --shadow: 0 24px 60px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a;
+      --win: #202124;
+      --card: rgba(255,255,255,.055);
+      --border: rgba(255,255,255,.09);
+      --line: rgba(255,255,255,.07);
+      --text: #f2f2f2;
+      --muted: rgba(255,255,255,.58);
+      --faint: rgba(255,255,255,.36);
+      --accent: #4790e8;
+      --accent-hover: #60a3f2;
+      --input-bg: rgba(255,255,255,.07);
+      --input-border: rgba(255,255,255,.16);
+      --hover: rgba(255,255,255,.07);
+      --chip: rgba(255,255,255,.09);
+      --shadow: 0 24px 60px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board { display: flex; gap: 40px; padding: 40px 44px 48px; align-items: flex-start; }
+  .frame { display: flex; flex-direction: column; gap: 10px; }
+  .frame > .label { font-size: 12px; color: var(--muted); padding-left: 4px; }
+
+  .window {
+    background: var(--win);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  /* ───────── 主窗口 ───────── */
+  .main-win { width: 660px; height: 470px; display: flex; }
+  .mw-left {
+    width: 230px; flex: none; border-right: 1px solid var(--border);
+    background: rgba(0,0,0,.018);
+    padding: 16px 14px 12px; display: flex; flex-direction: column; min-height: 0;
+  }
+  .brand { font-size: 16px; font-weight: 600; }
+  .tagline { font-size: 11px; color: var(--muted); margin-top: 2px; margin-bottom: 14px; }
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    padding: 8px 12px; border-radius: 7px; font-size: 12.5px; color: var(--text);
+  }
+  .nav-item.primary {
+    background: var(--accent); color: #fff; font-weight: 600; margin-bottom: 2px;
+  }
+  .nav-item.hover { background: var(--hover); }
+  .path { font-size: 11px; color: var(--muted); margin: 12px 12px 0; word-break: break-all; }
+
+  .mw-list-card {
+    margin-top: 12px; flex: 1; min-height: 0;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px; display: flex; flex-direction: column; gap: 2px; overflow: hidden;
+  }
+  .mw-item { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; }
+  .mw-item.sel { background: var(--hover); }
+  .mw-thumb { width: 42px; height: 24px; border-radius: 4px; background: linear-gradient(135deg,#aab6c6,#6d7c90); flex: none; }
+  .mw-item-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .chip { font-size: 10px; padding: 1px 5px; border-radius: 6px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .mw-progress { font-size: 11px; color: var(--muted); padding: 8px 2px 0; }
+
+  .mw-right { flex: 1; min-width: 0; padding: 14px 16px 12px; display: flex; flex-direction: column; }
+  .video-title { font-size: 15px; font-weight: 600; }
+  .video-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .video-box {
+    margin-top: 10px; flex: 1; border-radius: 8px; min-height: 0;
+    background: #101214; position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .video-box::before {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 45%, #38506b 0%, #1a2430 55%, #0c0f13 100%);
+  }
+  .video-box span { position: relative; color: rgba(255,255,255,.35); font-size: 12px; letter-spacing: 1px; }
+  .mw-actions { display: flex; gap: 6px; margin-top: 10px; }
+  .btn {
+    font: inherit; font-size: 12px; color: var(--text);
+    background: var(--input-bg); border: 1px solid var(--input-border);
+    border-radius: 6px; padding: 6px 10px; white-space: nowrap;
+  }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+
+  /* ───────── 工具窗口 ───────── */
+  .tools-win { width: 620px; }
+  .titlebar {
+    height: 40px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 16px; font-size: 13px; font-weight: 600;
+  }
+  .titlebar .x { font-size: 16px; color: var(--muted); font-weight: 400; line-height: 1; padding: 4px 6px; }
+  .tools-body { padding: 4px 22px 22px; }
+
+  .section-title { font-size: 15px; font-weight: 600; margin: 14px 0 10px; }
+  .preset-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
+  .preset-label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+  .preset-pick {
+    width: 92px; flex: none; height: 30px;
+    background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px;
+    padding: 0 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px; color: var(--text);
+  }
+  .preset-pick .caret { font-size: 9px; color: var(--muted); }
+  .preset-name { flex: 1; }
+  .btn.small { padding: 5px 10px; font-size: 12px; }
+  .drop-mock {
+    width: 168px; border: 1px solid var(--input-border); border-radius: 7px;
+    background: var(--input-bg); box-shadow: var(--shadow); padding: 4px; overflow: hidden;
+    display: flex; flex-direction: column; gap: 1px;
+  }
+  .drop-item { padding: 5px 8px; border-radius: 5px; font-size: 12px; display: flex; gap: 6px; align-items: baseline; }
+  .drop-item.empty { color: var(--faint); }
+  .drop-item.sel { background: var(--hover); }
+  .drop-item .slot { color: var(--muted); font-size: 11px; width: 30px; flex: none; }
+  .rules { display: flex; flex-direction: column; gap: 6px; }
+  .rule-row { display: flex; align-items: center; gap: 6px; }
+  .rule-kind {
+    width: 124px; flex: none;
+    background: var(--input-bg); border: 1px solid var(--input-border);
+    border-radius: 6px; padding: 6px 8px; font-size: 12.5px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .rule-kind .caret { font-size: 9px; color: var(--muted); margin-left: 6px; }
+  .field {
+    height: 30px; min-width: 0; flex: 1;
+    background: var(--input-bg); border: 1px solid var(--input-border);
+    border-radius: 6px; padding: 0 9px;
+    display: flex; align-items: center; font-size: 12.5px; color: var(--text);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .field .wm { color: var(--faint); }
+  .field.mono, .preview .file { font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace; font-size: 12px; }
+  .rule-x {
+    width: 28px; height: 28px; flex: none; border-radius: 6px; border: none; background: transparent;
+    color: var(--muted); font-size: 15px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  }
+  .add-rule {
+    margin-top: 8px; background: transparent; border: none; color: var(--accent);
+    font-size: 12.5px; padding: 5px 0 5px 2px; font-weight: 500;
+  }
+
+  .preview {
+    margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .preview .file.old { color: var(--muted); }
+  .preview .arrow { color: var(--faint); font-size: 14px; }
+  .preview .file.new { font-weight: 600; }
+
+  .action-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .action-row .status { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+  .action-row .status.ok { color: var(--muted); }
+
+  .divider { height: 1px; background: var(--line); margin: 18px 0 2px; }
+
+  .preset-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .preset {
+    border: 1px solid var(--input-border); background: var(--input-bg);
+    border-radius: 6px; padding: 7px 12px; font-size: 12.5px; color: var(--text);
+    display: flex; gap: 8px; align-items: baseline;
+  }
+  .preset .res { color: var(--muted); font-size: 11.5px; }
+  .export-status { margin-top: 9px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="board">
+
+  <!-- 主窗口 -->
+  <div class="frame">
+    <div class="label">主窗口 · 左侧导航新增入口</div>
+    <div class="window main-win">
+      <div class="mw-left">
+        <div class="brand">TrophyShots</div>
+        <div class="tagline">奖杯录像逐帧挑图</div>
+        <div class="nav">
+          <div class="nav-item primary">选择录像目录…</div>
+          <div class="nav-item">重新扫描</div>
+          <div class="nav-item">查看汇总</div>
+          <div class="nav-item">重启播放器</div>
+          <div class="nav-item hover">截图工具…</div>
+        </div>
+        <div class="path">E:\Video\MO6 PSV</div>
+        <div class="mw-list-card">
+          <div class="mw-item sel">
+            <div class="mw-thumb"></div>
+            <div class="mw-item-name">Replay 2026-12-21 13-27-45.mkv</div>
+            <div class="chip">已完成</div>
+          </div>
+          <div class="mw-item">
+            <div class="mw-thumb"></div>
+            <div class="mw-item-name">Replay 2026-12-21 13-31-31.mkv</div>
+            <div class="chip">已完成</div>
+          </div>
+          <div class="mw-item">
+            <div class="mw-thumb"></div>
+            <div class="mw-item-name">Replay 2026-12-21 13-32-05.mkv</div>
+            <div class="chip">已完成</div>
+          </div>
+        </div>
+        <div class="mw-progress">已处理 61 / 61</div>
+      </div>
+      <div class="mw-right">
+        <div class="video-title">Replay 2026-12-21 13-27-45.mkv</div>
+        <div class="video-sub">逐帧：← / →　·　00:12.345　·　帧 740</div>
+        <div class="video-box"><span>视频画面</span></div>
+        <div class="mw-actions">
+          <button class="btn ghost">← 上一条</button>
+          <button class="btn primary">截图并下一条</button>
+          <button class="btn">重截当前</button>
+          <button class="btn">跳奖杯</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 截图工具窗口 -->
+  <div class="frame">
+    <div class="label">截图工具窗口（从左侧「截图工具…」打开）</div>
+    <div class="window tools-win">
+      <div class="titlebar">
+        <span>截图工具</span>
+        <span class="x">×</span>
+      </div>
+      <div class="tools-body">
+
+        <div class="section-title">命名规则</div>
+        <div class="preset-bar">
+          <span class="preset-label">预设</span>
+          <div class="preset-pick">槽 3 <span class="caret">▾</span></div>
+          <div class="field preset-name">メモリーズオフ6</div>
+          <button class="btn small">保存</button>
+          <button class="btn small">载入</button>
+        </div>
+        <div class="rules">
+          <div class="rule-row">
+            <div class="rule-kind">删除到末尾 <span class="caret">▾</span></div>
+            <div class="field">27</div>
+            <button class="rule-x">×</button>
+          </div>
+          <div class="rule-row">
+            <div class="rule-kind">清除字符 <span class="caret">▾</span></div>
+            <div class="field mono">" "</div>
+            <button class="rule-x">×</button>
+          </div>
+          <div class="rule-row">
+            <div class="rule-kind">清除字符 <span class="caret">▾</span></div>
+            <div class="field mono">"-"</div>
+            <button class="rule-x">×</button>
+          </div>
+          <div class="rule-row">
+            <div class="rule-kind">替换文本 <span class="caret">▾</span></div>
+            <div class="field mono">Replay</div>
+            <div class="field mono">メモリーズオフ6 Complete_</div>
+            <button class="rule-x">×</button>
+          </div>
+        </div>
+        <button class="add-rule">+ 添加规则</button>
+
+        <div class="preview">
+          <span class="file old">Replay 2026-12-21 13-27-45.png</span>
+          <span class="arrow">→</span>
+          <span class="file new">メモリーズオフ6 Complete_20261221132745.png</span>
+        </div>
+        <div class="action-row">
+          <div class="status ok">已改名 61 张</div>
+          <button class="btn">应用到已有截图</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section-title">导出分辨率</div>
+        <div class="preset-row">
+          <button class="preset">PSV <span class="res">960×544</span></button>
+          <button class="preset">PS3 <span class="res">1920×1080</span></button>
+        </div>
+        <div class="export-status">已导出 61 张 → screenshots\960x544</div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- 预设槽下拉 -->
+  <div class="frame">
+    <div class="label">预设槽下拉（5 个槽）</div>
+    <div class="drop-mock">
+      <div class="drop-item"><span class="slot">槽 1</span><span>FFXIV</span></div>
+      <div class="drop-item empty"><span class="slot">槽 2</span><span>空</span></div>
+      <div class="drop-item sel"><span class="slot">槽 3</span><span>メモリーズオフ6</span></div>
+      <div class="drop-item"><span class="slot">槽 4</span><span>恶魔城</span></div>
+      <div class="drop-item empty"><span class="slot">槽 5</span><span>空</span></div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

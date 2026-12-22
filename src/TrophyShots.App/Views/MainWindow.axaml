@@ -68,6 +68,7 @@
           <Button Classes="nav" Content="重新扫描" Command="{Binding RescanCommand}" />
           <Button Classes="nav" Content="查看汇总" Command="{Binding ShowSummaryCommand}" />
           <Button Classes="nav" Content="重启播放器" Command="{Binding RestartPlayerCommand}" />
+          <Button Classes="nav" Content="截图工具…" Click="OnScreenshotTools" />
           <TextBlock Classes="caption" Margin="16,10,8,0" Text="{Binding DirectoryPath}" TextWrapping="Wrap" />
         </StackPanel>
 

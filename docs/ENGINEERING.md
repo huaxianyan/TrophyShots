@@ -4,10 +4,18 @@
 
 ## 截图规则
 
-- 固定摆放：`<录像目录>\screenshots\<去掉扩展名>.png`（`%F` + png），**不读用户 mpv 配置**（2026-12-22 用户定；跟随时会把所有游戏的截图混进同一个目录，同名还会互相覆盖）。跑 mpv 照旧用 `--no-config`，用户的脚本与滤镜不进来。
-- 截图给 mpv 自己做：启动时传 `--screenshot-template=%F` 与 `--screenshot-format=png`，每次截图 `set_property screenshot-directory <绝对目录>` + `screenshot video`，落盘后核对真实文件名。只有自检覆盖出 `%p` / `%n` 这类运行期占位符时才会退回「目录里最新的写入」。
+- 固定摆放：`<录像目录>\screenshots\<名字>.png`，**不读用户 mpv 配置**（2026-12-22 用户定；跟随时会把所有游戏的截图混进同一个目录，同名还会互相覆盖）。名字默认是录像去掉扩展名，配了命名规则时按规则变换；规则为空结果时退回原名。跑 mpv 照旧用 `--no-config`，用户的脚本与滤镜不进来。
+- 截图给 mpv 自己做：启动时传 `--screenshot-template=%F` 与 `--screenshot-format=png`，每次截图 `set_property screenshot-directory <绝对目录>` + `screenshot video`，落盘后核对真实文件名；配了命名规则时 mpv 先按原名落盘，程序再用 `File.Move` 改成规则名（覆盖旧同名图）。只有自检覆盖出 `%p` / `%n` 这类运行期占位符时才会退回「目录里最新的写入」。
 - `%f` = 带扩展名的文件名，`%F` = 去掉扩展名，`%%` = 字面百分号。**这两个语义是拿真实 mpv 实测的**，别照记忆改。
 - 列表的「已完成」用同一份规则算目标路径。
+
+## 截图工具（命名规则、预设槽、分辨率导出）
+
+- 入口：主窗口左侧「截图工具…」弹 `Views/ScreenshotToolsWindow`，ViewModel 是 `ScreenshotToolsViewModel`，规则行为 `NameRuleRowViewModel`。
+- 规则语义（对应 RaNamer 三条）：`RemoveTail` 从 1 起算的起始位置到末尾删掉（`keep = position - 1`，位置超过长度不变）；`RemoveChars` 删字符集合里的每一个字符（Value 是字符集合，空格不算空白要保留）；`Replace` 全部字面替换。空的/非法的位置规则不参与且不落盘。
+- 规则按录像目录存 `%LOCALAPPDATA%\TrophyShots\naming-rules.json`（目录键忽略大小写）；预设固定 5 个槽、存 `%LOCALAPPDATA%\TrophyShots\naming-presets.json`，跨目录共享；自检用 `--data-dir` 隔离（不传时自检默认用临时目录，不碰用户配置）。
+- 「应用到已有截图」只处理 `screenshots` 顶层 PNG，目标已存在则跳过并计数，不覆盖；改名后刷新列表的已完成状态。
+- 分辨率导出：预设 PSV `960×544`、PS3 `1920×1080` 与自定义宽高（1到16384）；用 ffmpeg `scale=W:H:flags=lanczos`，输出到 `screenshots\<W>x<H>\`（同名覆盖该子目录旧产物），**不替换截图原图**。为 0 张时不建目录。
 
 ## 断点续做与非常帧率
 
@@ -55,6 +63,6 @@
 
 实现：`src/TrophyShots.App/Services/SelfTestRunner.cs`。
 
-`basic`（列表/缩略图/步进/截图/汇总/键盘/焦点）、`empty`（空状态不是黑屏）、`playback`（播放中画面与丢帧）、`trophies`（奖杯识别与跳转）、`resume-a` + `resume-b`（续做两段）、`vfr`、`broken`、`restart`、`probe`（真实素材只读）、`hold`。
+`basic`（列表/缩略图/步进/截图/汇总/键盘/焦点）、`empty`（空状态不是黑屏）、`playback`（播放中画面与丢帧）、`trophies`（奖杯识别与跳转）、`tools`（命名规则套用与批量改名、预设槽保存载入、分辨率导出与工具窗口展示）、`resume-a` + `resume-b`（续做两段）、`vfr`、`broken`、`restart`、`probe`（真实素材只读）、`hold`。
 
 调用方式与夹具生成命令见 `AGENTS.md` 的「常用命令」。

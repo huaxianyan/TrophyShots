@@ -4,9 +4,18 @@
 
 M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末尾汇总都落地，播放器挂掉会自动重启并回到原位置。界面仍是 Avalonia 12.1.1 + CommunityToolkit.Mvvm，mpv 走 `NativeControlHost` 嵌入。截图摆放固定为 `<录像目录>\screenshots\<去掉扩展名>.png`（2026-12-22 用户定，不读 mpv 配置）。
 
-自检：`basic` 16/16、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 60（Core 34 + Player 26）。
+自检：`basic` 16/16、`tools` 9/9、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 66（Core 40 + Player 26）。
 
-M3 打包完成：`dist\TrophyShots.exe` 单文件自包含，同目录带真实 `mpv\`、`ffprobe\`、`ffmpeg\`。余下干净机器验证与 M2 真机手工验收（快捷键手感、45 分钟连续处理的内存曲线）。
+M3 打包完成：`dist\TrophyShots.exe` 单文件自包含，同目录带真实 `mpv\`、`ffprobe\`、`ffmpeg\`。截图工具已落地（命名规则与 5 个预设槽、分辨率导出）。余下干净机器验证与 M2 真机手工验收（快捷键手感、45 分钟连续处理的内存曲线）。
+
+## 2026-12-22 截图工具：命名规则、预设槽与分辨率导出
+
+- 入口：主窗口左侧新增「截图工具…」，弹 `ScreenshotToolsWindow`（680×600）。
+- 命名规则：删除到末尾（起始位置 1 起算）、清除字符（字符集合）、替换文本；截图时直接套用（mpv 先按 `%F` 落盘，程序再改名并刷新完成状态）；「应用到已有截图」批量改 `screenshots` 顶层 PNG，同名跳过不覆盖。规则按录像目录存 `%LOCALAPPDATA%\TrophyShots\naming-rules.json`。
+- 预设槽：固定 5 槽（名称 + 整套规则），存 `naming-presets.json` 跨目录共享，可改名后另存；自检默认用临时数据目录、`--data-dir` 可隔离。
+- 分辨率导出：预设 PSV `960×544`、PS3 `1920×1080` 加自定义宽高；ffmpeg `scale=W:H:flags=lanczos` 输出 `screenshots\<W>x<H>\`，不替换原图。
+- 验证：Core 40（新增规则与存储 6 条）+ Player 26；`--selftest tools` 9/9（规则目标、截图套规则、完成标记、批量改名、预设保存载入、窗口展示、导出 960×544 且原图保持 640×360、自定义 480×270）；`basic` 16/16。
+- 原型：`prototypes/screenshot-tools.html`（静态评审稿）。
 
 ## 2026-12-22 打包 exe 与截图摆放改回固定规则
 
