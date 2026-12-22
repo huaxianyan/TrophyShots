@@ -35,11 +35,11 @@
 ### 视觉兜底（顶部横条小模型）
 
 - 目的：OCR 全空时补一层不依赖文案/语言的判断，覆盖 PS3/PSV/老 PS4（左上黑条、白框小条等样式）与后续平台。**OCR 有结果就不跑视觉**。
-- 输入：每帧顶部 25% 横条 `crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear`，RGB 按 ImageNet mean/std 归一化；MobileNetV3-small（1.52M 参数）二分类，sigmoid ≥ 0.75 记命中。模型 `src/TrophyShots.Player/Models/trophy_visual.onnx`（6.09MB，内嵌资源 `TrophyShots.Player.trophy_visual.onnx`），`Microsoft.ML.OnnxRuntime` 1.22.0，CPU 单张 1.95 ms。
+- 输入：每帧顶部 25% 横条 `crop=iw:ih*0.25:0:0,scale=960:136:flags=bilinear`，RGB 按 ImageNet mean/std 归一化；MobileNetV3-small（1.52M 参数）二分类，sigmoid ≥ 0.75 记命中。模型 `src/TrophyShots.Player/Models/trophy_visual.onnx`（6.09MB，内嵌资源 `TrophyShots.Player.trophy_visual.onnx`），`Microsoft.ML.OnnxRuntime` 1.22.0，CPU 单张约 2.3 ms。
 - 流程：`DetectVisualAsync`（公开的纯视觉入口）→ 全片关键帧粗扫 → 没命中再片尾 60 秒 2fps → 最后一个候选 ±5 秒 5fps 精定位 → `BuildVisualSegments`（相邻命中 ≤1 秒合成段）→ `KeepLastTrophy`。`IsSupported` 现在是 OCR 语言包或视觉模型任一可用。
-- 数据：正 = 截图顶条与 MO6 录像奖杯段；负 = 同图底条、录像随机帧、近黑合成；截图/录像只读（`\\Siren\奖杯`、`\\Siren\video\*` 与 `E:\Video`），各目录下的 `Source` 不用于训练。`MONSTER OF THE DEEP` 是 960×720 的 PSVR 居中图标、顶部无横幅，从数据剔除。
-- 验证：2026-12-22 用 `E:\Video\MO6 PSV` 61 条（2560×1440）重训后，留出 10 条视频帧召回 100%（73/73）、1 帧误报（`CLEAR LIST` 菜单 0.996），MO7 与恶魔城未见视频 100%、0 误报，822 项截图 100%，120 帧视频负样本 0 误报。换样式要补样片重训；蓝色菜单标题（CLEAR LIST / ALBUM）容易误报，需要补菜单负样本。
-- 缓存：加视觉兜底时 `DetectorVersion` 16 → 17，MO6 重训后 17 → 18，2026-12-22 修连跳切段后 18 → 19。
+- 数据：正 = 截图顶条与 MO6/MO7 录像奖杯段；负 = 同图底条、录像随机帧、跨游戏视频负帧（用上一版模型过滤掉置信度 ≥0.3 的窗口）、近黑合成，以及从 MO6/MO7 全片 4 秒关键帧里挖出的菜单/场景硬负样本（要求新旧模型均 <0.9 且至少一个 ≥0.25，排除真横幅——多枚奖杯的中段横幅置信度约 1.0 不能丢进负样本；按视频归入训练/验证，训练 176 帧 ×4、验证 27 帧不参与训练）；截图/录像只读（`\\Siren\奖杯`、`\\Siren\video\*` 与 `E:\Video`），各目录下的 `Source` 不用于训练。MO6 的 61 条与 MO7 的 35 条按视频切分验证集（MO6 留 10、MO7 留 7），训练时 MO6 整组 ×2、MO7 ×3。`MONSTER OF THE DEEP` 是 960×720 的 PSVR 居中图标、顶部无横幅，从数据剔除。
+- 验证：2026-12-22 用 MO6 61 条（2560×1440）重训 v4；2026-12-23 加入 MO7 PSV 35 条（本机 `E:\Video\MO7 PSV`）重训 v5（10154 张训练样本，4 轮 + 低学习率微调 + 硬负样本微调）。纯视觉实跑发现 MO7 开局 Option 菜单误报 12 秒，挖硬负样本重训后消失；v5 留出验证：MO6 10 条召回 100%（73/73）、1 帧误报（`CLEAR LIST` 菜单 0.980），MO7 7 条召回 100%（40/40）、0 误报（含 27 帧菜单硬负例共 70 负帧最高分 0.600），822 项截图 100%（负帧最高 0.179），120 帧视频负样本 0 误报（最高 0.659），恶魔城未见视频 100%、0 误报；ONNX 与 PyTorch logit 最大差 0.000065。换样式要补样片重训；蓝色菜单标题（CLEAR LIST / ALBUM）容易误报，需要补菜单负样本。
+- 缓存：加视觉兜底时 `DetectorVersion` 16 → 17，MO6 重训后 17 → 18，2026-12-22 修连跳切段后 18 → 19，加入 MO7 重训 v5 后 19 → 20。
 
 ## 目录选择
 
