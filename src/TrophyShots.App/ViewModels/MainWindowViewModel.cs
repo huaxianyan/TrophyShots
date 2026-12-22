@@ -27,7 +27,6 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly TaskCompletionSource<bool> _playerStarted =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ScreenshotNaming _naming;
-    private readonly string? _mpvConfigDirectory;
     private IntPtr _hostHandle;
     private bool _shuttingDown;
     private ProcessingState _state = new();
@@ -36,14 +35,13 @@ public partial class MainWindowViewModel : ObservableObject
     {
         _options = options;
         _log = log;
-        _mpvConfigDirectory = MpvConfigReader.ConfigDirectory(options.MpvPath);
-        ScreenshotNaming configured = MpvConfigReader.ReadScreenshotNaming(options.MpvPath) ?? ScreenshotNaming.Default;
-        _naming = configured with
+        // 固定规则：<录像目录>/screenshots/<去掉扩展名>.png，不跟用户 mpv 配置走。
+        _naming = ScreenshotNaming.Default with
         {
-            Directory = options.ScreenshotDirectory ?? configured.Directory,
-            Template = options.ScreenshotTemplate ?? configured.Template,
+            Directory = options.ScreenshotDirectory ?? ScreenshotNaming.Default.Directory,
+            Template = options.ScreenshotTemplate ?? ScreenshotNaming.Default.Template,
         };
-        _log.Info($"截图规则：{_naming.Describe()}（配置目录 {_mpvConfigDirectory ?? "未找到"}）");
+        _log.Info($"截图规则：{_naming.Describe()}");
 
         _player = new MpvPlaybackService(options, log);
         _thumbnails = new ThumbnailService(options, log);
@@ -450,7 +448,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>已完成 = 按当前规则算出来的那张图存在。</summary>
     private bool IsCompleted(string videoPath)
     {
-        string? target = _naming.TryResolveTarget(videoPath, _mpvConfigDirectory);
+        string? target = _naming.TryResolveTarget(videoPath);
         return target is not null && File.Exists(target);
     }
 
@@ -646,7 +644,7 @@ public partial class MainWindowViewModel : ObservableObject
     public int PlayerProcessId => _player.ProcessId;
 
     /// <summary>当前的截图规则与录像规则，自检用来核对落盘位置。</summary>
-    public string? ScreenshotTargetFor(string videoPath) => _naming.TryResolveTarget(videoPath, _mpvConfigDirectory);
+    public string? ScreenshotTargetFor(string videoPath) => _naming.TryResolveTarget(videoPath);
 
     /// <summary>自检用：读任意 mpv 数值属性（丢帧数、渲染帧率一类）。</summary>
     public Task<double?> ReadPlayerNumberAsync(string property, CancellationToken cancellationToken) =>
@@ -675,8 +673,8 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         VideoItemViewModel item = SelectedVideo;
-        string directory = _naming.ResolveDirectoryFor(item.FullPath, _mpvConfigDirectory);
-        string? expected = _naming.TryResolveTarget(item.FullPath, _mpvConfigDirectory);
+        string directory = _naming.ResolveDirectoryFor(item.FullPath);
+        string? expected = _naming.TryResolveTarget(item.FullPath);
         CancellationToken cancellationToken = _operation.Token;
 
         try

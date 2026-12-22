@@ -3,19 +3,18 @@ using System.IO;
 namespace TrophyShots.Core;
 
 /// <summary>
-/// 截图落点规则，来源是 mpv 自己的 <c>screenshot-directory</c> / <c>screenshot-template</c> / <c>screenshot-format</c>，
-/// 这样工具截出来的文件名和用户手动用 mpv 截的一致。
+/// 截图摆放规则：录像同目录的 <c>screenshots/&lt;去掉扩展名的文件名&gt;.png</c>。
+/// 不读用户 mpv 配置，避免所有游戏的截图混进一个目录、同名互相覆盖（用户 2026-12-22 定）。
 /// </summary>
 public sealed record ScreenshotNaming(string Directory, string Template, string Format = "png")
 {
-    /// <summary>没有 mpv 配置时的默认：录像同目录的 <c>screenshots/&lt;主文件名&gt;.png</c>。</summary>
     public static ScreenshotNaming Default { get; } = new("screenshots", "%F");
 
     /// <summary>
     /// 算出这条录像的截图应该落在哪。模板里出现无法预计算的占位符（时间、计数一类）时返回 null，
     /// 表示"只有 mpv 自己知道文件名"，此时只能用落盘后探测。
     /// </summary>
-    public string? TryResolveTarget(string videoPath, string? mpvConfigDirectory = null)
+    public string? TryResolveTarget(string videoPath)
     {
         string videoFull = Path.GetFullPath(videoPath);
         string? name = ExpandTemplate(videoFull);
@@ -24,13 +23,13 @@ public sealed record ScreenshotNaming(string Directory, string Template, string 
             return null;
         }
 
-        string directory = ResolveDirectory(Path.GetDirectoryName(videoFull)!, mpvConfigDirectory);
+        string directory = ResolveDirectory(Path.GetDirectoryName(videoFull)!);
         return Path.Combine(directory, name + "." + Format);
     }
 
     /// <summary>截图目录（模板算不出文件名时也需要知道落在哪个目录）。</summary>
-    public string ResolveDirectoryFor(string videoPath, string? mpvConfigDirectory = null) =>
-        ResolveDirectory(Path.GetDirectoryName(Path.GetFullPath(videoPath))!, mpvConfigDirectory);
+    public string ResolveDirectoryFor(string videoPath) =>
+        ResolveDirectory(Path.GetDirectoryName(Path.GetFullPath(videoPath))!);
 
     /// <summary>模板展开：<c>%f</c> = 带扩展名的文件名，<c>%F</c> = 去掉扩展名，<c>%%</c> = 字面百分号。</summary>
     public string? ExpandTemplate(string videoPath)
@@ -74,7 +73,7 @@ public sealed record ScreenshotNaming(string Directory, string Template, string 
         return result.ToString();
     }
 
-    private string ResolveDirectory(string videoDirectory, string? mpvConfigDirectory)
+    private string ResolveDirectory(string videoDirectory)
     {
         string directory = Directory.Trim().Trim('"');
 
@@ -83,15 +82,7 @@ public sealed record ScreenshotNaming(string Directory, string Template, string 
             return videoDirectory;
         }
 
-        if (directory.StartsWith("~~/", StringComparison.Ordinal) && mpvConfigDirectory is not null)
-        {
-            directory = Path.Combine(mpvConfigDirectory, directory[3..]);
-        }
-        else if (directory.StartsWith("~~/", StringComparison.Ordinal) || directory is "~~")
-        {
-            directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "mpv");
-        }
-        else if (directory.StartsWith("~/", StringComparison.Ordinal) || directory is "~")
+        if (directory.StartsWith("~/", StringComparison.Ordinal) || directory is "~")
         {
             directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),

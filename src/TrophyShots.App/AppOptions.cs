@@ -27,7 +27,7 @@ public sealed class AppOptions
     /// <summary>选目录用哪套对话框：<c>auto</c>（默认）、<c>system</c>、<c>builtin</c>。</summary>
     public string Picker { get; private init; } = "auto";
 
-    /// <summary>开发/自检用的截图规则覆盖；正常使用从 mpv 配置读。</summary>
+    /// <summary>开发/自检用的截图规则覆盖；正常使用固定为 &lt;录像目录&gt;/screenshots/%F。</summary>
     public string? ScreenshotDirectory { get; private init; }
 
     public string? ScreenshotTemplate { get; private init; }

@@ -10,7 +10,7 @@ public sealed record MpvStartOptions
     /// <summary>嵌入目标窗口句柄，作为 <c>--wid</c> 传入。</summary>
     public required long HostWindowHandle { get; init; }
 
-    /// <summary>截图文件名规则，取用户 mpv 配置里的值；为空时用 mpv 自己的默认。</summary>
+    /// <summary>截图文件名模板，由上层按固定规则传入；为空时用 mpv 自己的默认。</summary>
     public string? ScreenshotTemplate { get; init; }
 
     public string? ScreenshotFormat { get; init; }

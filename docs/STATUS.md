@@ -2,11 +2,18 @@
 
 ## 当前主线
 
-M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末尾汇总都落地，播放器挂掉会自动重启并回到原位置。界面仍是 Avalonia 12.1.1 + CommunityToolkit.Mvvm，mpv 走 `NativeControlHost` 嵌入，截图落点跟随用户 mpv 配置（`F:\Video\截图` / `%f`）。
+M2 完成：断点续做、非常帧率退化步进、损坏文件跳过与末尾汇总都落地，播放器挂掉会自动重启并回到原位置。界面仍是 Avalonia 12.1.1 + CommunityToolkit.Mvvm，mpv 走 `NativeControlHost` 嵌入。截图摆放固定为 `<录像目录>\screenshots\<去掉扩展名>.png`（2026-12-22 用户定，不读 mpv 配置）。
 
-自检：`basic` 15/15、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 42（Core 36 + Player 6）。
+自检：`basic` 16/16、`resume-a` 1/1 + `resume-b` 2/2、`vfr` 3/3、`broken` 2/2、`restart` 3/3；模块测试 60（Core 34 + Player 26）。
 
-下一步 M3：打包免安装 exe（自带 mpv 与 ffprobe）、干净机器验证；M2 余下的真机手工验收（40 条真实素材跑一遍、快捷键手感、45 分钟连续处理的内存曲线）。
+M3 打包完成：`dist\TrophyShots.exe` 单文件自包含，同目录带真实 `mpv\`、`ffprobe\`、`ffmpeg\`。余下干净机器验证与 M2 真机手工验收（快捷键手感、45 分钟连续处理的内存曲线）。
+
+## 2026-12-22 打包 exe 与截图摆放改回固定规则
+
+- 打包：`dist\TrophyShots.exe` 单文件自包含（143MB，`dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true`），同目录带真实 `mpv\`（含 `d3dcompiler_43.dll`）、`ffprobe\`、`ffmpeg\`；`dist/` 已加入 `.gitignore`。自检 basic 16/16、empty 3/3，打包后自动解析到随包工具。
+- 问题：旧 v1.0.0 zip 没带 mpv，`MpvConfigReader` 拿到的是相对名 `mpv`，读不到 `portable_config/mpv.conf` 与 `%APPDATA%\mpv\mpv.conf`，实际走默认 `<录像目录>\screenshots\%F.png`。这次打包把 Scoop 的 mpv.conf 复制进了 `dist\mpv\portable_config`，于是 MO6 61 张落到了 `F:\Video\截图\*.mkv.png`（`%f`）。
+- 用户定（2026-12-22）：截图摆放固定为 `<录像目录>\screenshots\<去掉扩展名>.png`，不读 mpv 配置。已删除 `MpvConfigReader` 及其测试，`ScreenshotNaming` 去掉配置目录参数与 `~~/` 解析，`MainWindowViewModel` 只用 `ScreenshotNaming.Default`（保留自检用的 `--screenshot-dir` / `--screenshot-template` 覆盖）。
+- 处理：61 张 MO6 截图从 `F:\Video\截图` 移到 `E:\Video\MO6 PSV\screenshots` 并去扩展名，随后由用户自行剪切到 NAS；删除 `dist\mpv\portable_config`。自检 basic 16/16、模块测试 60。
 
 ## 2026-12-22 用 MO6 PSV 录像强化视觉模型（v4，输入改原生 960×136）
 

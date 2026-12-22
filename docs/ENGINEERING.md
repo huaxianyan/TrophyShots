@@ -4,10 +4,10 @@
 
 ## 截图规则
 
-- 启动时读 mpv 配置：先 `portable_config/mpv.conf`，再 `%APPDATA%\mpv\mpv.conf`，只取三个 screenshot 键，遇到 `[section]` 就停（profile 不算默认值）。跑 mpv 时仍用 `--no-config`，用户的脚本与滤镜不进来。
-- 截图给 mpv 自己做：`set_property screenshot-directory <绝对目录>` + `screenshot video`，落盘后核对真实文件名。模板含 `%p` / `%n` 这类运行期占位符时预计算不了，退回「目录里最新的写入」。
+- 固定摆放：`<录像目录>\screenshots\<去掉扩展名>.png`（`%F` + png），**不读用户 mpv 配置**（2026-12-22 用户定；跟随时会把所有游戏的截图混进同一个目录，同名还会互相覆盖）。跑 mpv 照旧用 `--no-config`，用户的脚本与滤镜不进来。
+- 截图给 mpv 自己做：启动时传 `--screenshot-template=%F` 与 `--screenshot-format=png`，每次截图 `set_property screenshot-directory <绝对目录>` + `screenshot video`，落盘后核对真实文件名。只有自检覆盖出 `%p` / `%n` 这类运行期占位符时才会退回「目录里最新的写入」。
 - `%f` = 带扩展名的文件名，`%F` = 去掉扩展名，`%%` = 字面百分号。**这两个语义是拿真实 mpv 实测的**，别照记忆改。
-- 列表的「已完成」用同一份规则算目标路径，算不出来（运行期占位符）就不做完成标记；没读到 mpv 配置时退回 `<录像目录>/screenshots/%F`。
+- 列表的「已完成」用同一份规则算目标路径。
 
 ## 断点续做与非常帧率
 
