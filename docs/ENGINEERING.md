@@ -65,4 +65,4 @@
 
 `basic`（列表/缩略图/步进/截图/汇总/键盘/焦点）、`empty`（空状态不是黑屏）、`playback`（播放中画面与丢帧）、`trophies`（奖杯识别与跳转）、`tools`（命名规则套用与批量改名、预设槽保存载入、分辨率导出与工具窗口展示）、`resume-a` + `resume-b`（续做两段）、`vfr`、`broken`、`restart`、`probe`（真实素材只读）、`hold`。
 
-调用方式与夹具生成命令见 `AGENTS.md` 的「常用命令」。
+调用方式与素材生成命令见 `AGENTS.md` 的「常用命令」。
